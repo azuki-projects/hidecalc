@@ -7,6 +7,10 @@ import android.opengl.GLES20;
 import android.opengl.Matrix;
 import android.os.Bundle;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -95,7 +99,8 @@ public class MazeActivity extends Activity {
         private float px=1.5f,pz=1.5f,angle=0,pitch=0,eye=0;
         private int program;
         private FloatBuffer cube;
-        private int posLoc,colorLoc,mvpLoc;
+        private int posLoc,colorLoc,mvpLoc,uvLoc,textureLoc;
+        private int wallTexture;
         private float[] projection=new float[16],view=new float[16],model=new float[16],mvp=new float[16];
         private long lastScare=0;
         private boolean completed=false;
@@ -117,11 +122,15 @@ public class MazeActivity extends Activity {
         }
         public void onSurfaceCreated(GL10 gl,EGLConfig c){
             GLES20.glClearColor(0.025f,0.035f,0.04f,1);GLES20.glEnable(GLES20.GL_DEPTH_TEST);
-            String vs="attribute vec4 aPos; uniform mat4 uMVP; void main(){gl_Position=uMVP*aPos;}";
-            String fs="precision mediump float; uniform vec4 uColor; void main(){gl_FragColor=uColor;}";
+            String vs="attribute vec4 aPos; attribute vec2 aUV; uniform mat4 uMVP; varying vec2 vUV; void main(){vUV=aUV;gl_Position=uMVP*aPos;}";
+            String fs="precision mediump float; uniform vec4 uColor; uniform sampler2D uTexture; varying vec2 vUV; void main(){gl_FragColor=texture2D(uTexture,vUV)*uColor;}";
             int v=shader(GLES20.GL_VERTEX_SHADER,vs),f=shader(GLES20.GL_FRAGMENT_SHADER,fs);
             program=GLES20.glCreateProgram();GLES20.glAttachShader(program,v);GLES20.glAttachShader(program,f);GLES20.glLinkProgram(program);
-            posLoc=GLES20.glGetAttribLocation(program,"aPos");colorLoc=GLES20.glGetUniformLocation(program,"uColor");mvpLoc=GLES20.glGetUniformLocation(program,"uMVP");
+            posLoc=GLES20.glGetAttribLocation(program,"aPos");
+            uvLoc=GLES20.glGetAttribLocation(program,"aUV");
+            colorLoc=GLES20.glGetUniformLocation(program,"uColor");
+            mvpLoc=GLES20.glGetUniformLocation(program,"uMVP");
+            textureLoc=GLES20.glGetUniformLocation(program,"uTexture");
             float[] a={
                 -.5f,-.5f,.5f, .5f,-.5f,.5f, .5f,.5f,.5f, -.5f,-.5f,.5f, .5f,.5f,.5f, -.5f,.5f,.5f,
                 .5f,-.5f,-.5f, -.5f,-.5f,-.5f, -.5f,.5f,-.5f, .5f,-.5f,-.5f, -.5f,.5f,-.5f, .5f,.5f,-.5f,
@@ -130,8 +139,61 @@ public class MazeActivity extends Activity {
                 .5f,-.5f,.5f, .5f,-.5f,-.5f, .5f,.5f,-.5f, .5f,-.5f,.5f, .5f,.5f,-.5f, .5f,.5f,.5f,
                 -.5f,-.5f,-.5f, -.5f,-.5f,.5f, -.5f,.5f,.5f, -.5f,-.5f,-.5f, -.5f,.5f,.5f, -.5f,.5f,-.5f
             };
-            cube=ByteBuffer.allocateDirect(a.length*4).order(ByteOrder.nativeOrder()).asFloatBuffer();cube.put(a).position(0);
+            cube=ByteBuffer.allocateDirect(36*5*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+            float[] uv={0,1,1,1,1,0,0,1,1,0,0,0};
+            for(int face=0;face<6;face++) for(int vertex=0;vertex<6;vertex++) {
+                int k=(face*6+vertex)*3;
+                cube.put(a[k]).put(a[k+1]).put(a[k+2]);
+                cube.put(uv[(vertex%6)*2]).put(uv[(vertex%6)*2+1]);
+            }
+            cube.position(0);
+            createWallTexture();
         }
+        void createWallTexture() {
+            Bitmap bitmap=Bitmap.createBitmap(256,256,Bitmap.Config.ARGB_8888);
+            Canvas canvas=new Canvas(bitmap);
+            Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(Color.rgb(39,36,34));
+            canvas.drawColor(Color.rgb(35,32,30));
+            Random noise=new Random(17);
+            int brickH=32,brickW=64;
+            for(int row=0;row<8;row++) {
+                int offset=(row%2)*32;
+                for(int col=-1;col<5;col++) {
+                    int x=col*brickW+offset,y=row*brickH;
+                    int shade=68+noise.nextInt(45);
+                    int red=shade+noise.nextInt(18);
+                    int green=shade/2+noise.nextInt(12);
+                    int blue=shade/2+noise.nextInt(10);
+                    paint.setColor(Color.rgb(Math.min(150,red),Math.min(105,green),Math.min(100,blue)));
+                    Rect r=new Rect(x+2,y+2,x+brickW-2,y+brickH-2);
+                    canvas.drawRect(r,paint);
+                    paint.setColor(Color.argb(65,10,8,7));
+                    canvas.drawRect(x+3,y+3,x+brickW-4,y+7,paint);
+                    paint.setColor(Color.argb(55,220,180,145));
+                    canvas.drawLine(x+5,y+brickH-4,x+brickW-6,y+brickH-4,paint);
+                    paint.setColor(Color.argb(80,12,35,20));
+                    if(noise.nextInt(4)==0) canvas.drawOval(x+8,y+8,x+28,y+14,paint);
+                    paint.setColor(Color.argb(70,8,8,8));
+                    for(int n=0;n<5;n++) {
+                        float sx=x+noise.nextInt(brickW),sy=y+noise.nextInt(brickH);
+                        canvas.drawCircle(sx,sy,1+noise.nextInt(2),paint);
+                    }
+                }
+            }
+            int[] ids=new int[1];
+            GLES20.glGenTextures(1,ids,0);
+            wallTexture=ids[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,wallTexture);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR_MIPMAP_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_REPEAT);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_REPEAT);
+            android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D,0,bitmap,0);
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+            bitmap.recycle();
+        }
+
         int shader(int type,String src){int s=GLES20.glCreateShader(type);GLES20.glShaderSource(s,src);GLES20.glCompileShader(s);return s;}
         public void onSurfaceChanged(GL10 gl,int w,int h){GLES20.glViewport(0,0,w,h);Matrix.perspectiveM(projection,0,70,(float)w/h,.08f,90f);}
         public void onDrawFrame(GL10 gl){
@@ -159,9 +221,18 @@ public class MazeActivity extends Activity {
             Matrix.setIdentityM(model,0);Matrix.translateM(model,0,x,y,z);Matrix.scaleM(model,0,sx,sy,sz);
             Matrix.multiplyMM(mvp,0,view,0,model,0);float[] out=new float[16];Matrix.multiplyMM(out,0,projection,0,mvp,0);
             GLES20.glUniformMatrix4fv(mvpLoc,1,false,out,0);GLES20.glUniform4fv(colorLoc,1,color,0);
-            cube.position(0);GLES20.glEnableVertexAttribArray(posLoc);GLES20.glVertexAttribPointer(posLoc,3,GLES20.GL_FLOAT,false,0,cube);
+            cube.position(0);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,wallTexture);
+            GLES20.glUniform1i(textureLoc,0);
+            GLES20.glEnableVertexAttribArray(posLoc);
+            GLES20.glEnableVertexAttribArray(uvLoc);
+            GLES20.glVertexAttribPointer(posLoc,3,GLES20.GL_FLOAT,false,20,cube);
+            cube.position(3);
+            GLES20.glVertexAttribPointer(uvLoc,2,GLES20.GL_FLOAT,false,20,cube);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,36);
             GLES20.glDisableVertexAttribArray(posLoc);
+            GLES20.glDisableVertexAttribArray(uvLoc);
         }
         boolean blocked(float x,float z){int ix=(int)Math.floor(x),iz=(int)Math.floor(z);return ix<0||iz<0||ix>=size||iz>=size||maze[iz][ix]==1;}
         void moveForward(float v){float nx=px+(float)Math.sin(angle)*v,nz=pz-(float)Math.cos(angle)*v;if(!blocked(nx,pz))px=nx;if(!blocked(px,nz))pz=nz;}
