@@ -6,6 +6,7 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -16,6 +17,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.VideoView;
+import android.widget.MediaController;
+import android.media.MediaPlayer;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -374,6 +379,10 @@ public class MainActivity extends Activity {
         TextView m = text(mime, 11, Color.rgb(145, 167, 152));
         labels.addView(m);
 
+        Button preview = smallButton("Preview");
+        row.addView(preview);
+        preview.setOnClickListener(v -> previewVaultItem(file, name, mime));
+
         Button restore = smallButton("Restore");
         row.addView(restore);
         restore.setOnClickListener(v -> {
@@ -399,6 +408,151 @@ public class MainActivity extends Activity {
                     new File(vaultDir(), id + ".meta").delete();
                     showVault();
                 }).show());
+    }
+
+    private void previewVaultItem(File encrypted, String name, String mime) {
+        if (mime == null) mime = "application/octet-stream";
+        try {
+            if (mime.startsWith("image/")) {
+                File temp = decryptToTemp(encrypted, ".preview");
+                android.graphics.Bitmap bitmap = BitmapFactory.decodeFile(temp.getAbsolutePath());
+                if (bitmap == null) {
+                    temp.delete();
+                    toast("This image format cannot be previewed.");
+                    return;
+                }
+                ImageView image = new ImageView(this);
+                image.setImageBitmap(bitmap);
+                image.setAdjustViewBounds(true);
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                ScrollView scroll = new ScrollView(this);
+                scroll.setBackgroundColor(Color.BLACK);
+                scroll.addView(image);
+                AlertDialog dialog = new AlertDialog.Builder(this)
+                        .setTitle(name)
+                        .setView(scroll)
+                        .setPositiveButton("Close", null)
+                        .create();
+                dialog.setOnDismissListener(d -> {
+                    image.setImageDrawable(null);
+                    bitmap.recycle();
+                    temp.delete();
+                });
+                dialog.show();
+            } else if (mime.startsWith("video/")) {
+                File temp = decryptToTemp(encrypted, ".preview");
+                VideoView video = new VideoView(this);
+                video.setVideoPath(temp.getAbsolutePath());
+                MediaController controls = new MediaController(this);
+                controls.setAnchorView(video);
+                video.setMediaController(controls);
+                LinearLayout container = new LinearLayout(this);
+                container.setPadding(dp(8), dp(8), dp(8), dp(8));
+                container.setBackgroundColor(Color.BLACK);
+                container.addView(video, new LinearLayout.LayoutParams(-1, dp(240)));
+                AlertDialog dialog = new AlertDialog.Builder(this)
+                        .setTitle(name)
+                        .setView(container)
+                        .setPositiveButton("Close", null)
+                        .create();
+                dialog.setOnDismissListener(d -> {
+                    video.stopPlayback();
+                    temp.delete();
+                });
+                dialog.show();
+                video.start();
+            } else if (mime.startsWith("audio/")) {
+                File temp = decryptToTemp(encrypted, ".audio");
+                MediaPlayer player = new MediaPlayer();
+                LinearLayout panel = new LinearLayout(this);
+                panel.setOrientation(LinearLayout.VERTICAL);
+                panel.setGravity(Gravity.CENTER);
+                panel.setPadding(dp(24), dp(24), dp(24), dp(24));
+                panel.setBackground(shape(Color.rgb(27, 37, 31), 18));
+                TextView track = text(name, 16, Color.WHITE);
+                track.setGravity(Gravity.CENTER);
+                panel.addView(track, new LinearLayout.LayoutParams(-1, -2));
+                TextView status = text("Loading audio…", 13, Color.rgb(153, 174, 160));
+                status.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
+                statusParams.topMargin = dp(12);
+                panel.addView(status, statusParams);
+                Button play = actionButton("Play");
+                LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(-1, dp(48));
+                playParams.topMargin = dp(18);
+                panel.addView(play, playParams);
+                play.setEnabled(false);
+                final boolean[] ready = {false};
+                player.setOnPreparedListener(mp -> {
+                    ready[0] = true;
+                    status.setText("Ready to play");
+                    play.setEnabled(true);
+                });
+                player.setOnCompletionListener(mp -> {
+                    play.setText("Replay");
+                    status.setText("Playback finished");
+                });
+                play.setOnClickListener(v -> {
+                    if (!ready[0]) return;
+                    if (player.isPlaying()) {
+                        player.pause();
+                        play.setText("Resume");
+                        status.setText("Paused");
+                    } else {
+                        player.start();
+                        play.setText("Pause");
+                        status.setText("Playing");
+                    }
+                });
+                AlertDialog dialog = new AlertDialog.Builder(this)
+                        .setTitle("Audio player")
+                        .setView(panel)
+                        .setPositiveButton("Close", null)
+                        .create();
+                dialog.setOnDismissListener(d -> {
+                    try { player.stop(); } catch (Exception ignored) {}
+                    player.release();
+                    temp.delete();
+                });
+                player.setDataSource(temp.getAbsolutePath());
+                player.prepareAsync();
+                dialog.show();
+            } else {
+                new AlertDialog.Builder(this)
+                        .setTitle("Preview unavailable")
+                        .setMessage("This file type cannot be previewed here. Use Restore to export it to another app.")
+                        .setPositiveButton("OK", null)
+                        .show();
+            }
+        } catch (Exception e) {
+            toast("Could not preview: " + e.getMessage());
+        }
+    }
+
+    private File decryptToTemp(File encrypted, String suffix) throws Exception {
+        File temp = File.createTempFile("vault_preview_", suffix, getCacheDir());
+        boolean success = false;
+        try (FileInputStream fis = new FileInputStream(encrypted)) {
+            byte[] iv = new byte[12];
+            int offset = 0;
+            while (offset < iv.length) {
+                int count = fis.read(iv, offset, iv.length - offset);
+                if (count < 0) throw new IllegalStateException("Invalid vault file");
+                offset += count;
+            }
+            Cipher cipher = newCipher(Cipher.DECRYPT_MODE, iv);
+            try (CipherInputStream in = new CipherInputStream(fis, cipher);
+                 FileOutputStream out = new FileOutputStream(temp)) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                out.getFD().sync();
+            }
+            success = true;
+            return temp;
+        } finally {
+            if (!success) temp.delete();
+        }
     }
 
     private Button smallButton(String label) {
