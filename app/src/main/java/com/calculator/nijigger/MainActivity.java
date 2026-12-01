@@ -387,7 +387,7 @@ public class MainActivity extends Activity {
         TextView m = text(mime, 11, Color.rgb(145, 167, 152));
         labels.addView(m);
 
-        Button preview = smallButton("Preview");
+        Button preview = smallButton("View");
         row.addView(preview);
         preview.setOnClickListener(v -> previewVaultItem(file, name, mime));
 
