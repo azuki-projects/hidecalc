@@ -11,6 +11,10 @@ import android.provider.MediaStore;
 import android.content.ContentValues;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -24,6 +28,12 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     private static final int PICK_FILES = 41;
     private static final int PORT = 8988;
+    private static final String SERVICE_TYPE = "_shareitpromax._tcp.";
+    private NsdManager nsd;
+    private NsdManager.RegistrationListener registrationListener;
+    private NsdManager.DiscoveryListener discoveryListener;
+    private final ArrayList<NsdServiceInfo> nearby = new ArrayList<>();
+    private boolean discovering = false;
     private final ArrayList<Uri> selected = new ArrayList<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private LinearLayout root, fileList;
@@ -42,6 +52,7 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Color.rgb(244,247,252));
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         buildUi();
+        nsd = (NsdManager)getSystemService(NSD_SERVICE);
         updateAddress();
     }
 
@@ -80,8 +91,8 @@ public class MainActivity extends Activity {
         card.addView(text("1. SEND FILES",13,0xFF087DFF,true)); addGap(card,dp(8));
         card.addView(text("Choose photos, videos, music, documents or APK files.",14,0xFF526176,false));
         addGap(card,dp(12));
-        Button choose = button("＋  Choose files",0xFF087DFF); card.addView(choose);
-        choose.setOnClickListener(v -> pickFiles());
+        Button choose = button("＋  Select what to share",0xFF087DFF); card.addView(choose);
+        choose.setOnClickListener(v -> showShareSelector());
         countText = text("No files selected",13,0xFF68758A,false); addGap(card,dp(8)); card.addView(countText);
         fileList = vertical(); card.addView(fileList);
         addGap(card,dp(14));
@@ -89,6 +100,9 @@ public class MainActivity extends Activity {
         ipInput.setHint("Receiver IP address (example: 192.168.1.8)");
         ipInput.setInputType( android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI );
         ipInput.setPadding(dp(12),dp(10),dp(12),dp(10)); ipInput.setBackground(shape(0xFFF1F5FA,12)); card.addView(ipInput);
+        addGap(card,dp(8));
+        Button findButton = button("⌕  Find nearby devices",0xFF1769C2); card.addView(findButton);
+        findButton.setOnClickListener(v -> discoverDevices());
         addGap(card,dp(10));
         sendButton = button("Send selected files",0xFF0759C7); card.addView(sendButton);
         sendButton.setOnClickListener(v -> sendFiles());
@@ -121,9 +135,103 @@ public class MainActivity extends Activity {
         b.setTypeface(Typeface.DEFAULT,Typeface.BOLD); b.setBackground(shape(color,14));
         b.setPadding(dp(14),dp(7),dp(14),dp(7)); return b;
     }
-    private void pickFiles() {
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.setType("*/*"); i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
-        i.addCategory(Intent.CATEGORY_OPENABLE); startActivityForResult(i,PICK_FILES);
+    private void showShareSelector() {
+        final String[] labels = {"All files", "Photos", "Videos", "Music", "Apps / APKs", "Documents"};
+        final String[] types = {"*/*", "image/*", "video/*", "audio/*", "application/vnd.android.package-archive", "application/pdf"};
+        new AlertDialog.Builder(this).setTitle("Choose what to share")
+            .setItems(labels, (dialog, which) -> pickFiles(types[which]))
+            .setNegativeButton("Cancel", null).show();
+    }
+    private void pickFiles(String mime) {
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.setType(mime);
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        try { startActivityForResult(i,PICK_FILES); }
+        catch(Exception e) { toast("No file picker is available."); }
+    }
+    private void registerNearbyService() {
+        if(nsd==null || registrationListener!=null)return;
+        NsdServiceInfo info=new NsdServiceInfo();
+        info.setServiceName("ShareIt-" + android.os.Build.MODEL.replaceAll("[^A-Za-z0-9_-]",""));
+        info.setServiceType(SERVICE_TYPE); info.setPort(PORT);
+        registrationListener=new NsdManager.RegistrationListener() {
+            public void onServiceRegistered(NsdServiceInfo service) {}
+            public void onRegistrationFailed(NsdServiceInfo service,int error) { registrationListener=null; }
+            public void onServiceUnregistered(NsdServiceInfo service) {}
+            public void onUnregistrationFailed(NsdServiceInfo service,int error) {}
+        };
+        try { nsd.registerService(info,NsdManager.PROTOCOL_DNS_SD,registrationListener); }
+        catch(Exception e) { registrationListener=null; }
+    }
+    private void unregisterNearbyService() {
+        if(nsd!=null && registrationListener!=null) {
+            try { nsd.unregisterService(registrationListener); } catch(Exception ignored) {}
+            registrationListener=null;
+        }
+    }
+    private void discoverDevices() {
+        if(nsd==null) { toast("Nearby discovery is unavailable."); return; }
+        if(!isWifiConnected()) {
+            new AlertDialog.Builder(this).setTitle("Turn on Wi-Fi")
+                .setMessage("Connect both phones to the same Wi-Fi network or hotspot to find nearby devices.")
+                .setPositiveButton("Wi-Fi settings",(d,w)->{
+                    try { if(Build.VERSION.SDK_INT>=29) startActivity(new Intent(Settings.Panel.ACTION_WIFI)); else startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)); }
+                    catch(Exception e) { startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)); }
+                }).setNegativeButton("Cancel",null).show();
+            return;
+        }
+        nearby.clear();
+        if(discovering) { toast("Already searching…"); return; }
+        discoveryListener=new NsdManager.DiscoveryListener() {
+            public void onDiscoveryStarted(String type) { runOnUiThread(()->status.setText("Searching for nearby ShareIt devices…")); }
+            public void onServiceFound(NsdServiceInfo service) {
+                if(!SERVICE_TYPE.equals(service.getServiceType()))return;
+                nsd.resolveService(service,new NsdManager.ResolveListener() {
+                    public void onResolveFailed(NsdServiceInfo si,int error) {}
+                    public void onServiceResolved(NsdServiceInfo si) {
+                        if(si.getHost()!=null) {
+                            synchronized(nearby) { nearby.add(si); }
+                            runOnUiThread(()->showNearbyDevices());
+                        }
+                    }
+                });
+            }
+            public void onServiceLost(NsdServiceInfo service) {}
+            public void onDiscoveryStopped(String type) { discovering=false; }
+            public void onStartDiscoveryFailed(String type,int error) { discovering=false; runOnUiThread(()->toast("Nearby search failed. Check Wi-Fi.")); }
+            public void onStopDiscoveryFailed(String type,int error) { discovering=false; }
+        };
+        discovering=true;
+        try { nsd.discoverServices(SERVICE_TYPE,NsdManager.PROTOCOL_DNS_SD,discoveryListener); }
+        catch(Exception e) { discovering=false; toast("Could not start nearby search."); }
+        new Handler(Looper.getMainLooper()).postDelayed(()->{
+            stopDiscovery();
+            showNearbyDevices();
+        },10000);
+    }
+    private boolean isWifiConnected() {
+        try {
+            android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+            android.net.Network n=cm.getActiveNetwork();
+            android.net.NetworkCapabilities c=cm.getNetworkCapabilities(n);
+            return c!=null && c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
+        } catch(Exception e) { return localIp()!=null; }
+    }
+    private void stopDiscovery() {
+        if(nsd!=null && discoveryListener!=null && discovering) {
+            try { nsd.stopServiceDiscovery(discoveryListener); } catch(Exception ignored) {}
+        }
+        discovering=false; discoveryListener=null;
+    }
+    private void showNearbyDevices() {
+        ArrayList<NsdServiceInfo> copy;
+        synchronized(nearby) { copy=new ArrayList<>(nearby); }
+        if(copy.isEmpty())return;
+        String[] names=new String[copy.size()];
+        for(int i=0;i<copy.size();i++) names[i]=copy.get(i).getServiceName()+"  •  "+copy.get(i).getHost().getHostAddress();
+        new AlertDialog.Builder(this).setTitle("Nearby ShareIt devices")
+            .setItems(names,(d,which)->ipInput.setText(copy.get(which).getHost().getHostAddress()))
+            .setNegativeButton("Close",null).show();
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
@@ -190,6 +298,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 server=new ServerSocket(PORT,20,InetAddress.getByName("0.0.0.0"));
+                registerNearbyService();
                 runOnUiThread(() -> { updateAddress(); status.setText("Ready to receive. Keep this screen open."); });
                 while(receiving) {
                     Socket client=server.accept();
@@ -203,7 +312,7 @@ public class MainActivity extends Activity {
     private void stopServer() {
         receiving=false;
         try { if(server!=null)server.close(); } catch(Exception ignored) {}
-        server=null; receiveButton.setText("Start receiving"); status.setText("Receiver stopped.");
+        server=null; unregisterNearbyService(); stopDiscovery(); receiveButton.setText("Start receiving"); status.setText("Receiver stopped.");
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try { if(wakeLock!=null && wakeLock.isHeld())wakeLock.release(); } catch(Exception ignored) {}
     }
@@ -304,6 +413,6 @@ public class MainActivity extends Activity {
     }
     private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_SHORT).show(); }
     @Override protected void onDestroy() {
-        stopServer(); executor.shutdownNow(); super.onDestroy();
+        stopServer(); stopDiscovery(); executor.shutdownNow(); super.onDestroy();
     }
 }
