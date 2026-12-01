@@ -66,7 +66,7 @@ public class MazeActivity extends Activity {
         MazeView() {
             super(MazeActivity.this);
             setEGLContextClientVersion(2);
-            renderer=new World(level);
+            renderer=new World(MazeActivity.this,level);
             setRenderer(renderer);
             setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         }
@@ -99,7 +99,7 @@ public class MazeActivity extends Activity {
         private long lastScare=0;
         Runnable scareListener;
         private final Random random=new Random();
-        World(int l){level=l;generate();}
+        World(Activity a,int l){host=a;level=l;generate();}
         void generate(){
             size=Math.min(9+level*2,35); if(size%2==0)size++;
             maze=new int[size][size];
@@ -120,7 +120,14 @@ public class MazeActivity extends Activity {
             int v=shader(GLES20.GL_VERTEX_SHADER,vs),f=shader(GLES20.GL_FRAGMENT_SHADER,fs);
             program=GLES20.glCreateProgram();GLES20.glAttachShader(program,v);GLES20.glAttachShader(program,f);GLES20.glLinkProgram(program);
             posLoc=GLES20.glGetAttribLocation(program,"aPos");colorLoc=GLES20.glGetUniformLocation(program,"uColor");mvpLoc=GLES20.glGetUniformLocation(program,"uMVP");
-            float[] a={-.5f,-.5f,-.5f,.5f,-.5f,-.5f,.5f,.5f,-.5f,-.5f,.5f,-.5f,-.5f,-.5f,.5f,.5f,-.5f,.5f,.5f,.5f,.5f,-.5f,.5f,.5f};
+            float[] a={
+                -.5f,-.5f,.5f, .5f,-.5f,.5f, .5f,.5f,.5f, -.5f,-.5f,.5f, .5f,.5f,.5f, -.5f,.5f,.5f,
+                .5f,-.5f,-.5f, -.5f,-.5f,-.5f, -.5f,.5f,-.5f, .5f,-.5f,-.5f, -.5f,.5f,-.5f, .5f,.5f,-.5f,
+                -.5f,.5f,.5f, .5f,.5f,.5f, .5f,.5f,-.5f, -.5f,.5f,.5f, .5f,.5f,-.5f, -.5f,.5f,-.5f,
+                -.5f,-.5f,-.5f, .5f,-.5f,-.5f, .5f,-.5f,.5f, -.5f,-.5f,-.5f, .5f,-.5f,.5f, -.5f,-.5f,.5f,
+                .5f,-.5f,.5f, .5f,-.5f,-.5f, .5f,.5f,-.5f, .5f,-.5f,.5f, .5f,.5f,-.5f, .5f,.5f,.5f,
+                -.5f,-.5f,-.5f, -.5f,-.5f,.5f, -.5f,.5f,.5f, -.5f,-.5f,-.5f, -.5f,.5f,.5f, -.5f,.5f,-.5f
+            };
             cube=ByteBuffer.allocateDirect(a.length*4).order(ByteOrder.nativeOrder()).asFloatBuffer();cube.put(a).position(0);
         }
         int shader(int type,String src){int s=GLES20.glCreateShader(type);GLES20.glShaderSource(s,src);GLES20.glCompileShader(s);return s;}
@@ -137,7 +144,7 @@ public class MazeActivity extends Activity {
             draw(size-1.5f,.35f,size-1.5f,.55f,.7f,.55f,new float[]{.1f,.9f,.3f,1});
             if(random.nextInt(1600)==1 && System.currentTimeMillis()-lastScare>9000){lastScare=System.currentTimeMillis();if(scareListener!=null)scareListener.run();}
             if(Math.abs(px-(size-1.5f))<.55f&&Math.abs(pz-(size-1.5f))<.55f){
-                ((Activity)getContext()).runOnUiThread(()->{
+                if(!completed){completed=true;host.runOnUiThread(()->{
                     android.content.Intent data=new android.content.Intent();data.putExtra("nextLevel",level+1);
                     ((Activity)getContext()).setResult(Activity.RESULT_OK,data);((Activity)getContext()).finish();
                 });
@@ -148,7 +155,7 @@ public class MazeActivity extends Activity {
             Matrix.multiplyMM(mvp,0,view,0,model,0);float[] out=new float[16];Matrix.multiplyMM(out,0,projection,0,mvp,0);
             GLES20.glUniformMatrix4fv(mvpLoc,1,false,out,0);GLES20.glUniform4fv(colorLoc,1,color,0);
             cube.position(0);GLES20.glEnableVertexAttribArray(posLoc);GLES20.glVertexAttribPointer(posLoc,3,GLES20.GL_FLOAT,false,0,cube);
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_FAN,0,4);GLES20.glDrawArrays(GLES20.GL_TRIANGLE_FAN,4,4);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,36);
             GLES20.glDisableVertexAttribArray(posLoc);
         }
         boolean blocked(float x,float z){int ix=(int)Math.floor(x),iz=(int)Math.floor(z);return ix<0||iz<0||ix>=size||iz>=size||maze[iz][ix]==1;}
