@@ -187,18 +187,18 @@ public class MainActivity extends Activity {
             PowerManager pm=(PowerManager)getSystemService(POWER_SERVICE);
             wakeLock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"ShareItProMax:Receive"); wakeLock.acquire(4*60*60*1000L);
         } catch(Exception ignored) {}
-        executor.execute(() -> {
+        new Thread(() -> {
             try {
                 server=new ServerSocket(PORT,20,InetAddress.getByName("0.0.0.0"));
                 runOnUiThread(() -> { updateAddress(); status.setText("Ready to receive. Keep this screen open."); });
                 while(receiving) {
                     Socket client=server.accept();
-                    executor.execute(() -> handleUpload(client));
+                    new Thread(() -> handleUpload(client), "ShareIt-Upload").start();
                 }
             } catch(Exception e) {
                 if(receiving) runOnUiThread(() -> status.setText("Receiver error: "+e.getMessage()));
             }
-        });
+        }, "ShareIt-Receiver").start();
     }
     private void stopServer() {
         receiving=false;
