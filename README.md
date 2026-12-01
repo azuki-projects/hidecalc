@@ -1,21 +1,16 @@
-# ShareIt Pro Max
+# Maze Escape 3D
 
-Android local file-sharing app.
+Android landscape first-person maze prototype built with native Java and OpenGL ES 2.0.
 
-- Package: `com.shareit.byjigger`
-- App label: ShareIt Pro Max
-- Minimum Android: 6.0 (API 23)
-- No account or cloud server required.
-- Sends photos, videos, music, documents, APKs and other files over a local Wi-Fi network.
-- Receiver saves incoming files under **Downloads/ShareIt Pro Max** on Android 10+.
+## Features
+- Procedurally generated maze levels (level number keeps increasing)
+- 3D first-person camera and touch movement controls
+- On-screen joystick area and jump button
+- Random scare events with a quick visual flash (non-graphic)
+- Main menu, level display, pause/restart and level progression
+- Procedural brick-wall texture generated at runtime; source texture art in `app/src/main/assets/brick-wall.svg`
 
-## How to use
+## Build
+Open this project in Android Studio (or another Android Gradle IDE) and sync Gradle. Android Gradle Plugin 8.6.1, JDK 17, SDK 35.
 
-1. Connect both phones to the same Wi-Fi network, or connect one phone to the other's hotspot.
-2. On the receiving phone, tap **Start receiving** and note the displayed IP and port.
-3. On the sending phone, choose files, enter the receiver IP, and tap **Send selected files**.
-4. Keep the receiver screen open until the transfer finishes.
-
-## Current implementation notes
-
-This first version uses a direct TCP transfer over the local network (port 8988). Device discovery and Wi-Fi Direct negotiation are not implemented yet; use the receiver's displayed local IP address. It does not use mobile data or upload files to a cloud service. Keep the app open while receiving.
+This is a playable starter game project; expand models, sound, animation and level objectives as desired.
