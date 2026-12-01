@@ -88,6 +88,7 @@ public class MazeActivity extends Activity {
     }
 
     static class World implements GLSurfaceView.Renderer {
+        private final Activity host;
         private final int level;
         private int[][] maze;
         private int size;
@@ -97,6 +98,7 @@ public class MazeActivity extends Activity {
         private int posLoc,colorLoc,mvpLoc;
         private float[] projection=new float[16],view=new float[16],model=new float[16],mvp=new float[16];
         private long lastScare=0;
+        private boolean completed=false;
         Runnable scareListener;
         private final Random random=new Random();
         World(Activity a,int l){host=a;level=l;generate();}
@@ -143,12 +145,16 @@ public class MazeActivity extends Activity {
             }
             draw(size-1.5f,.35f,size-1.5f,.55f,.7f,.55f,new float[]{.1f,.9f,.3f,1});
             if(random.nextInt(1600)==1 && System.currentTimeMillis()-lastScare>9000){lastScare=System.currentTimeMillis();if(scareListener!=null)scareListener.run();}
-            if(Math.abs(px-(size-1.5f))<.55f&&Math.abs(pz-(size-1.5f))<.55f){
-                if(!completed){completed=true;host.runOnUiThread(()->{
-                    android.content.Intent data=new android.content.Intent();data.putExtra("nextLevel",level+1);
-                    ((Activity)getContext()).setResult(Activity.RESULT_OK,data);((Activity)getContext()).finish();
+            if(!completed && Math.abs(px-(size-1.5f))<.55f&&Math.abs(pz-(size-1.5f))<.55f){
+                completed=true;
+                host.runOnUiThread(()->{
+                    android.content.Intent data=new android.content.Intent();
+                    data.putExtra("nextLevel",level+1);
+                    host.setResult(Activity.RESULT_OK,data);
+                    host.finish();
                 });
             }
+        }
         }
         void draw(float x,float y,float z,float sx,float sy,float sz,float[] color){
             Matrix.setIdentityM(model,0);Matrix.translateM(model,0,x,y,z);Matrix.scaleM(model,0,sx,sy,sz);
