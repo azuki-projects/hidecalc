@@ -6,7 +6,6 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
-import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -18,9 +17,17 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
-import android.widget.VideoView;
-import android.widget.MediaController;
-import android.media.MediaPlayer;
+import android.app.Dialog;
+import android.content.ActivityNotFoundException;
+import androidx.core.content.FileProvider;
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.AspectRatioFrameLayout;
+import androidx.media3.ui.PlayerView;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -68,6 +75,7 @@ public class MainActivity extends Activity {
     private File pendingRestore;
     private String pendingRestoreName = "restored-file";
     private String pendingRestoreMime = "application/octet-stream";
+    private File pendingExternalPreview;
 
     @Override
     public void onCreate(Bundle state) {
@@ -410,138 +418,155 @@ public class MainActivity extends Activity {
                 }).show());
     }
 
+
     private void previewVaultItem(File encrypted, String name, String mime) {
-        if (mime == null) mime = "application/octet-stream";
+        String detectedMime = detectMime(name, mime);
+        File temp = null;
         try {
-            if (mime.startsWith("image/")) {
-                File temp = decryptToTemp(encrypted, ".preview");
-                android.graphics.Bitmap bitmap = decodePreviewBitmap(temp);
-                if (bitmap == null) {
-                    temp.delete();
-                    toast("This image format cannot be previewed.");
-                    return;
-                }
-                ImageView image = new ImageView(this);
-                image.setImageBitmap(bitmap);
-                image.setAdjustViewBounds(true);
-                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                ScrollView scroll = new ScrollView(this);
-                scroll.setBackgroundColor(Color.BLACK);
-                scroll.addView(image);
-                AlertDialog dialog = new AlertDialog.Builder(this)
-                        .setTitle(name)
-                        .setView(scroll)
-                        .setPositiveButton("Close", null)
-                        .create();
-                dialog.setOnDismissListener(d -> {
-                    image.setImageDrawable(null);
-                    bitmap.recycle();
-                    temp.delete();
-                });
-                dialog.show();
-            } else if (mime.startsWith("video/")) {
-                File temp = decryptToTemp(encrypted, ".preview");
-                VideoView video = new VideoView(this);
-                video.setVideoPath(temp.getAbsolutePath());
-                MediaController controls = new MediaController(this);
-                controls.setAnchorView(video);
-                video.setMediaController(controls);
-                LinearLayout container = new LinearLayout(this);
-                container.setPadding(dp(8), dp(8), dp(8), dp(8));
-                container.setBackgroundColor(Color.BLACK);
-                container.addView(video, new LinearLayout.LayoutParams(-1, dp(240)));
-                AlertDialog dialog = new AlertDialog.Builder(this)
-                        .setTitle(name)
-                        .setView(container)
-                        .setPositiveButton("Close", null)
-                        .create();
-                dialog.setOnDismissListener(d -> {
-                    video.stopPlayback();
-                    temp.delete();
-                });
-                dialog.show();
-                video.start();
-            } else if (mime.startsWith("audio/")) {
-                File temp = decryptToTemp(encrypted, ".audio");
-                MediaPlayer player = new MediaPlayer();
-                LinearLayout panel = new LinearLayout(this);
-                panel.setOrientation(LinearLayout.VERTICAL);
-                panel.setGravity(Gravity.CENTER);
-                panel.setPadding(dp(24), dp(24), dp(24), dp(24));
-                panel.setBackground(shape(Color.rgb(27, 37, 31), 18));
-                TextView track = text(name, 16, Color.WHITE);
-                track.setGravity(Gravity.CENTER);
-                panel.addView(track, new LinearLayout.LayoutParams(-1, -2));
-                TextView status = text("Loading audio…", 13, Color.rgb(153, 174, 160));
-                status.setGravity(Gravity.CENTER);
-                LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
-                statusParams.topMargin = dp(12);
-                panel.addView(status, statusParams);
-                Button play = actionButton("Play");
-                LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(-1, dp(48));
-                playParams.topMargin = dp(18);
-                panel.addView(play, playParams);
-                play.setEnabled(false);
-                final boolean[] ready = {false};
-                player.setOnPreparedListener(mp -> {
-                    ready[0] = true;
-                    status.setText("Ready to play");
-                    play.setEnabled(true);
-                });
-                player.setOnCompletionListener(mp -> {
-                    play.setText("Replay");
-                    status.setText("Playback finished");
-                });
-                play.setOnClickListener(v -> {
-                    if (!ready[0]) return;
-                    if (player.isPlaying()) {
-                        player.pause();
-                        play.setText("Resume");
-                        status.setText("Paused");
-                    } else {
-                        player.start();
-                        play.setText("Pause");
-                        status.setText("Playing");
-                    }
-                });
-                AlertDialog dialog = new AlertDialog.Builder(this)
-                        .setTitle("Audio player")
-                        .setView(panel)
-                        .setPositiveButton("Close", null)
-                        .create();
-                dialog.setOnDismissListener(d -> {
-                    try { player.stop(); } catch (Exception ignored) {}
-                    player.release();
-                    temp.delete();
-                });
-                player.setDataSource(temp.getAbsolutePath());
-                player.prepareAsync();
-                dialog.show();
+            temp = decryptToTemp(encrypted, ".preview");
+            if (detectedMime.startsWith("image/")) {
+                showImagePreview(temp, name);
+            } else if (detectedMime.startsWith("video/") || detectedMime.startsWith("audio/")) {
+                showMediaPreview(temp, name, detectedMime);
             } else {
-                new AlertDialog.Builder(this)
-                        .setTitle("Preview unavailable")
-                        .setMessage("This file type cannot be previewed here. Use Restore to export it to another app.")
-                        .setPositiveButton("OK", null)
-                        .show();
+                openWithExternalApp(temp, name, detectedMime);
             }
         } catch (Exception e) {
-            toast("Could not preview: " + e.getMessage());
+            if (temp != null) temp.delete();
+            toast("Preview failed: " + readableError(e));
         }
     }
 
-    private android.graphics.Bitmap decodePreviewBitmap(File file) {
-        BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
-        int width = Math.max(1, getResources().getDisplayMetrics().widthPixels - dp(48));
-        int height = Math.max(1, getResources().getDisplayMetrics().heightPixels - dp(180));
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inSampleSize = 1;
-        while (bounds.outWidth / options.inSampleSize > width * 2
-                || bounds.outHeight / options.inSampleSize > height * 2) {
-            options.inSampleSize *= 2;
+    private String detectMime(String name, String mime) {
+        if (mime != null && !mime.trim().isEmpty()
+                && !mime.equalsIgnoreCase("application/octet-stream")
+                && !mime.equalsIgnoreCase("binary/octet-stream")) {
+            return mime.toLowerCase(Locale.US);
         }
-        return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+        String lower = name == null ? "" : name.toLowerCase(Locale.US);
+        String ext = lower.contains(".") ? lower.substring(lower.lastIndexOf('.') + 1) : "";
+        switch (ext) {
+            case "jpg": case "jpeg": case "jpe": return "image/jpeg";
+            case "png": return "image/png";
+            case "gif": return "image/gif";
+            case "webp": return "image/webp";
+            case "bmp": return "image/bmp";
+            case "heic": case "heif": return "image/heic";
+            case "avif": return "image/avif";
+            case "mp4": case "m4v": return "video/mp4";
+            case "mkv": return "video/x-matroska";
+            case "webm": return "video/webm";
+            case "3gp": return "video/3gpp";
+            case "mov": return "video/quicktime";
+            case "mp3": return "audio/mpeg";
+            case "m4a": case "aac": return "audio/mp4";
+            case "wav": return "audio/wav";
+            case "ogg": case "oga": return "audio/ogg";
+            case "opus": return "audio/opus";
+            case "flac": return "audio/flac";
+            case "amr": return "audio/amr";
+            case "pdf": return "application/pdf";
+            case "txt": return "text/plain";
+            case "html": case "htm": return "text/html";
+            case "doc": return "application/msword";
+            case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "xls": return "application/vnd.ms-excel";
+            case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            case "ppt": return "application/vnd.ms-powerpoint";
+            case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case "zip": return "application/zip";
+            case "apk": return "application/vnd.android.package-archive";
+            default: return "application/octet-stream";
+        }
+    }
+
+    private void showImagePreview(File temp, String name) {
+        ImageView image = new ImageView(this);
+        image.setBackgroundColor(Color.BLACK);
+        image.setAdjustViewBounds(true);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.BLACK);
+        scroll.addView(image, new ScrollView.LayoutParams(-1, -2));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(name)
+                .setView(scroll)
+                .setPositiveButton("Close", null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            try { Glide.with(MainActivity.this).clear(image); } catch (Exception ignored) {}
+            temp.delete();
+        });
+        dialog.show();
+        image.setMaxHeight(Math.max(dp(240), getResources().getDisplayMetrics().heightPixels - dp(180)));
+        Glide.with(this).load(temp).diskCacheStrategy(DiskCacheStrategy.NONE)
+                .skipMemoryCache(true).fitCenter().into(image);
+    }
+
+    private void showMediaPreview(File temp, String name, String mime) {
+        ExoPlayer player = new ExoPlayer.Builder(this).build();
+        PlayerView playerView = new PlayerView(this);
+        playerView.setPlayer(player);
+        playerView.setUseController(true);
+        playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);
+        playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(8), dp(8), dp(8), dp(8));
+        panel.setBackgroundColor(Color.BLACK);
+        TextView filename = text(name, 13, Color.WHITE);
+        filename.setMaxLines(2);
+        filename.setGravity(Gravity.CENTER);
+        panel.addView(filename, new LinearLayout.LayoutParams(-1, dp(38)));
+        panel.addView(playerView, new LinearLayout.LayoutParams(-1,
+                mime.startsWith("audio/") ? dp(150) : dp(260)));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(mime.startsWith("audio/") ? "Audio player" : "Video player")
+                .setView(panel).setPositiveButton("Close", null).create();
+        dialog.setOnDismissListener(d -> {
+            playerView.setPlayer(null);
+            player.release();
+            temp.delete();
+        });
+        player.addListener(new Player.Listener() {
+            @Override public void onPlayerError(PlaybackException error) {
+                toast("Can't play this format: " + readableError(error));
+            }
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(temp)));
+        player.prepare();
+        player.play();
+    }
+
+    private void openWithExternalApp(File temp, String name, String mime) {
+        try {
+            Uri uri = FileProvider.getUriForFile(this,
+                    getPackageName() + ".fileprovider", temp);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, mime);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(intent);
+            pendingExternalPreview = temp;
+            toast("Opening with a compatible app.");
+        } catch (ActivityNotFoundException e) {
+            temp.delete();
+            toast("No compatible app found. Use Restore instead.");
+        } catch (Exception e) {
+            temp.delete();
+            toast("Unable to open file: " + readableError(e));
+        }
+    }
+
+    private String readableError(Throwable error) {
+        String message = error == null ? null : error.getMessage();
+        return message == null || message.trim().isEmpty()
+                ? "Unsupported or damaged file" : message;
     }
 
     private File decryptToTemp(File encrypted, String suffix) throws Exception {
@@ -597,6 +622,15 @@ public class MainActivity extends Activity {
         i.setType("*/*");
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(i, PICK_FILE);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingExternalPreview != null) {
+            pendingExternalPreview.delete();
+            pendingExternalPreview = null;
+        }
     }
 
     @Override
