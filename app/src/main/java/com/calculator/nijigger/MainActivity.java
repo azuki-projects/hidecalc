@@ -415,7 +415,7 @@ public class MainActivity extends Activity {
         try {
             if (mime.startsWith("image/")) {
                 File temp = decryptToTemp(encrypted, ".preview");
-                android.graphics.Bitmap bitmap = BitmapFactory.decodeFile(temp.getAbsolutePath());
+                android.graphics.Bitmap bitmap = decodePreviewBitmap(temp);
                 if (bitmap == null) {
                     temp.delete();
                     toast("This image format cannot be previewed.");
@@ -527,6 +527,21 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             toast("Could not preview: " + e.getMessage());
         }
+    }
+
+    private android.graphics.Bitmap decodePreviewBitmap(File file) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
+        int width = Math.max(1, getResources().getDisplayMetrics().widthPixels - dp(48));
+        int height = Math.max(1, getResources().getDisplayMetrics().heightPixels - dp(180));
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 1;
+        while (bounds.outWidth / options.inSampleSize > width * 2
+                || bounds.outHeight / options.inSampleSize > height * 2) {
+            options.inSampleSize *= 2;
+        }
+        return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
     }
 
     private File decryptToTemp(File encrypted, String suffix) throws Exception {
