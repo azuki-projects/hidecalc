@@ -420,21 +420,53 @@ public class MainActivity extends Activity {
 
 
     private void previewVaultItem(File encrypted, String name, String mime) {
-        String detectedMime = detectMime(name, mime);
-        File temp = null;
-        try {
-            temp = decryptToTemp(encrypted, ".preview");
-            if (detectedMime.startsWith("image/")) {
-                showImagePreview(temp, name);
-            } else if (detectedMime.startsWith("video/") || detectedMime.startsWith("audio/")) {
-                showMediaPreview(temp, name, detectedMime);
-            } else {
-                openWithExternalApp(temp, name, detectedMime);
+        final String detectedMime = detectMime(name, mime);
+        final AlertDialog loading = new AlertDialog.Builder(this)
+                .setTitle("Preparing preview")
+                .setMessage("Decrypting securely…")
+                .setCancelable(false)
+                .create();
+        loading.show();
+
+        // Large videos and audio files must not be decrypted on the UI thread.
+        new Thread(() -> {
+            File temp = null;
+            Exception failure = null;
+            try {
+                temp = decryptToTemp(encrypted, ".preview");
+            } catch (Exception e) {
+                failure = e;
             }
-        } catch (Exception e) {
-            if (temp != null) temp.delete();
-            toast("Preview failed: " + readableError(e));
-        }
+            final File readyFile = temp;
+            final Exception error = failure;
+            runOnUiThread(() -> {
+                if (!loading.isShowing()) {
+                    if (readyFile != null) readyFile.delete();
+                    return;
+                }
+                loading.dismiss();
+                if (isFinishing() || isDestroyed()) {
+                    if (readyFile != null) readyFile.delete();
+                    return;
+                }
+                if (error != null || readyFile == null) {
+                    toast("Preview failed: " + readableError(error));
+                    return;
+                }
+                try {
+                    if (detectedMime.startsWith("image/")) {
+                        showImagePreview(readyFile, name);
+                    } else if (detectedMime.startsWith("video/") || detectedMime.startsWith("audio/")) {
+                        showMediaPreview(readyFile, name, detectedMime);
+                    } else {
+                        openWithExternalApp(readyFile, name, detectedMime);
+                    }
+                } catch (Exception e) {
+                    readyFile.delete();
+                    toast("Preview failed: " + readableError(e));
+                }
+            });
+        }, "vault-preview-decrypt").start();
     }
 
     private String detectMime(String name, String mime) {
