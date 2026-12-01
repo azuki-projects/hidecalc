@@ -108,7 +108,7 @@ public class MazeActivity extends Activity {
             for(int z=0;z<size;z++)for(int x=0;x<size;x++)maze[z][x]=1;
             carve(1,1);
             maze[1][1]=0; maze[size-2][size-2]=2;
-            px=1.5f;pz=1.5f;angle=0;
+            px=1.5f;pz=1.5f;angle=0;pitch=0;eye=0;completed=false;
         }
         void carve(int x,int z){
             int[] dirs={0,1,2,3}; for(int i=3;i>0;i--){int j=random.nextInt(i+1),t=dirs[i];dirs[i]=dirs[j];dirs[j]=t;}
@@ -154,7 +154,6 @@ public class MazeActivity extends Activity {
                     host.finish();
                 });
             }
-        }
         }
         void draw(float x,float y,float z,float sx,float sy,float sz,float[] color){
             Matrix.setIdentityM(model,0);Matrix.translateM(model,0,x,y,z);Matrix.scaleM(model,0,sx,sy,sz);
